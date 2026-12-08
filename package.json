@@ -1,7 +1,25 @@
-{ "name": "recall-ready", "version": "0.1.0", "private": true, "type": "module",
+{
+  "name": "recall-ready",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
   "scripts": {
     "test": "node --test test/*.test.js",
-    "build:ui": "node tools/build-ui.mjs"
+    "build:ui": "node tools/build-ui.mjs",
+    "deploy": "npm test && node tools/build-ui.mjs && forge deploy",
+    "shots": "node tools/preview_shots.mjs scratch/shots"
   },
-  "dependencies": { "@forge/api": "^8.6.0", "@forge/kvs": "^2.1.4", "@forge/resolver": "^2.0.2" },
-  "devDependencies": { "@forge/bridge": "^7.5.0", "esbuild": "^0.28.2" } }
+  "dependencies": {
+    "@forge/api": "^8.6.0",
+    "@forge/kvs": "^2.1.4",
+    "@forge/resolver": "^2.0.2"
+  },
+  "devDependencies": {
+    "@forge/bridge": "^7.5.0",
+    "esbuild": "^0.28.2",
+    "puppeteer-core": "^26.0.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

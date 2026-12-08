@@ -2,20 +2,28 @@ import { invoke, router } from '@forge/bridge';
 
 const KINDS = ['supplier', 'lot', 'batch', 'shipment', 'customer'];
 const LABELS = { supplier: 'Suppliers', lot: 'Lots', batch: 'Batches', shipment: 'Deliveries', customer: 'Customers' };
-const qty = x => (Math.round(x * 10) / 10).toLocaleString();
 const $ = id => document.getElementById(id);
-let data = null, current = null;
+const qty = x => (Math.round(x * 10) / 10).toLocaleString();
+let data = null, current = null, pendingForce = false, clearArmed = false;
 
-function showError(e) { $('error').textContent = e ? (e.message || String(e)) : ''; }
+function showError(e) { $('error').textContent = e ? (e.message || String(e)).replace(/^Error: /, '') : ''; }
+async function busy(btn, fn) { showError(); btn.disabled = true; try { await fn(); } catch (e) { showError(e); } finally { btn.disabled = false; } }
 
 async function init() {
   try {
     data = await invoke('getData');
+    $('loading').hidden = true;
     render();
-    const [projects, chosen] = await Promise.all([invoke('listProjects'), invoke('getProject')]);
-    $('project').innerHTML = projects.map(p => `<option value="${p.key}">${esc(p.name)} (${p.key})</option>`).join('');
-    if (chosen) $('project').value = chosen;
-  } catch (e) { showError(e); }
+    await Promise.all([loadProjects(), loadRecalls()]);
+  } catch (e) { $('loading').hidden = true; showError(e); }
+}
+
+async function loadProjects() {
+  const [projects, chosen] = await Promise.all([invoke('listProjects'), invoke('getProject')]);
+  $('project').innerHTML = projects.map(p => `<option value="${esc(p.key)}">${esc(p.name)} (${esc(p.key)})</option>`).join('');
+  $('project').value = projects.some(p => p.key === chosen) ? chosen : (projects[0] ? projects[0].key : '');
+  $('noProjects').hidden = projects.length > 0;
+  $('start').disabled = !projects.length;
 }
 
 function render() {
@@ -23,57 +31,108 @@ function render() {
   $('empty').hidden = !!has; $('main').hidden = !has;
   if (!has) return;
   $('items').innerHTML = data.nodes.filter(n => ['supplier', 'lot', 'batch'].includes(n.kind))
-    .map(n => `<option value="${n.id}">${esc(n.name)}</option>`).join('');
+    .map(n => `<option value="${esc(n.id)}">${esc(n.name)}</option>`).join('');
+  current = null; $('summary').textContent = ''; $('recall').hidden = true; $('customers').hidden = true;
   drawGraph(null);
 }
 
 function drawGraph(t) {
-  const svg = $('graph'); const W = svg.clientWidth || 1000, H = 420, colW = W / KINDS.length;
-  const hit = new Set(t ? t.nodeIds : []);
-  const pos = new Map(); let out = '';
-  KINDS.forEach((k, ci) => {
-    const col = data.nodes.filter(n => n.kind === k);
-    out += `<text class="col" x="${ci * colW + 12}" y="18">${LABELS[k]}</text>`;
+  const svg = $('graph');
+  const cols = KINDS.map(k => data.nodes.filter(n => n.kind === k));
+  const H = Math.max(360, 40 + Math.max(...cols.map(c => c.length)) * 30);
+  const W = Math.max(svg.clientWidth || 1000, 760), colW = W / KINDS.length, bw = Math.min(150, colW - 30);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.style.height = H + 'px';
+  const hit = new Set(t ? t.nodeIds : []); const pos = new Map(); let out = '';
+  cols.forEach((col, ci) => {
+    out += `<text class="col" x="${ci * colW + 12}" y="18">${LABELS[KINDS[ci]]}</text>`;
     col.forEach((n, i) => pos.set(n.id, { x: ci * colW + 12, y: 32 + (i + 0.5) * ((H - 40) / col.length) }));
   });
-  const bw = Math.min(150, colW - 30);
   for (const e of data.edges) {
-    const a = pos.get(e.from), b = pos.get(e.to); const h = hit.has(e.from) && hit.has(e.to);
-    out += `<path class="edge${h ? ' hit' : ''}" d="M${a.x + bw},${a.y} C${a.x + bw + 30},${a.y} ${b.x - 30},${b.y} ${b.x},${b.y}"/>`;
+    const a = pos.get(e.from), b = pos.get(e.to); if (!a || !b) continue;
+    const h = hit.has(e.from) && hit.has(e.to);
+    out += `<path class="edge${h ? ' hit' : ''}" d="M${a.x + bw},${a.y} C${a.x + bw + 30},${a.y} ${b.x - 30},${b.y} ${b.x},${b.y}"><title>${esc(e.from)} → ${esc(e.to)}: ${qty(e.qty)} ${esc(e.unit || '')}</title></path>`;
   }
   for (const n of data.nodes) {
     const p = pos.get(n.id); const cls = t && n.id === t.source.id ? 'src' : hit.has(n.id) ? 'hit' : '';
-    out += `<g class="node ${cls}" transform="translate(${p.x},${p.y - 11})"><rect width="${bw}" height="22"/><text x="6" y="15">${esc(n.name)}</text></g>`;
+    const label = n.name.length > 24 ? n.name.slice(0, 23) + '…' : n.name;
+    out += `<g class="node ${cls}" transform="translate(${p.x},${p.y - 11})"><title>${esc(n.id)}: ${esc(n.name)}</title><rect width="${bw}" height="22"/><text x="6" y="15">${esc(label)}</text></g>`;
   }
   svg.innerHTML = out;
 }
 
-$('loadSample').onclick = async () => { showError(); try { data = await invoke('loadSample'); render(); } catch (e) { showError(e); } };
+async function runTrace(itemId) {
+  current = await invoke('trace', { itemId });
+  const c = current.customers, b = current.batches.length, s = current.shipments.length;
+  $('summary').innerHTML = c.length
+    ? `<strong>${c.length} customer${c.length > 1 ? 's' : ''}</strong> received ${esc(current.source.name)} through ${b} ${b === 1 ? 'batch' : 'batches'} and ${s} ${s === 1 ? 'delivery' : 'deliveries'}.`
+    : `${esc(current.source.name)} did not reach any customer.`;
+  $('customers').hidden = !c.length;
+  $('customers').querySelector('tbody').innerHTML = c.map(x => `<tr><td>${esc(x.name)}</td><td>${qty(x.exposedQty)} ${esc(current.source.unit || '')}</td><td>${current.shipments.filter(sh => sh.customerId === x.id).map(sh => esc(sh.name)).join(', ')}</td></tr>`).join('');
+  $('recall').hidden = !c.length; $('result').textContent = ''; pendingForce = false; $('start').textContent = 'Start recall';
+  drawGraph(current);
+}
 
-$('traceForm').onsubmit = async ev => {
-  ev.preventDefault(); showError(); $('result').textContent = '';
-  try {
-    current = await invoke('trace', { itemId: $('item').value });
-    const c = current.customers;
-    $('summary').innerHTML = c.length
-      ? `<strong>${c.length} customer${c.length > 1 ? 's' : ''}</strong> received ${esc(current.source.name)} through ${current.batches.length} ${current.batches.length === 1 ? 'batch' : 'batches'} and ${current.shipments.length} ${current.shipments.length === 1 ? 'delivery' : 'deliveries'}.`
-      : `${esc(current.source.name)} did not reach any customer.`;
-    $('customers').querySelector('tbody').innerHTML = c.map(x => `<tr><td>${esc(x.name)}</td><td>${qty(x.exposedQty)} ${esc(current.source.unit || '')}</td><td>${current.shipments.filter(s => s.customerId === x.id).map(s => esc(s.name)).join(', ')}</td></tr>`).join('');
-    $('recall').hidden = !c.length;
-    drawGraph(current);
-  } catch (e) { showError(e); }
+$('traceForm').onsubmit = ev => { ev.preventDefault(); busy(ev.submitter || $('traceForm').querySelector('button'), () => runTrace($('item').value)); };
+
+$('loadSample').onclick = () => busy($('loadSample'), async () => { data = await invoke('loadSample'); render(); $('item').value = 'LOT-88'; });
+
+$('start').onclick = () => busy($('start'), async () => {
+  const res = await invoke('startRecall', { itemId: current.source.id, projectKey: $('project').value, mock: $('mock').checked, force: pendingForce });
+  if (res.duplicate) {
+    pendingForce = true; $('start').textContent = 'Start again anyway';
+    $('result').innerHTML = `<span class="warn">A ${res.existing.mock ? 'mock ' : ''}recall for ${esc(res.existing.sourceName)} is already running (${res.existing.issueKeys.map(linkKey).join(', ')}). Close it under Recalls, or click again to start another.</span>`;
+    bindLinks($('result')); return;
+  }
+  pendingForce = false; $('start').textContent = 'Start recall';
+  $('result').innerHTML = `${res.record.mock ? 'Mock recall' : 'Recall'} started: ${res.created.length} tasks due ${new Date(res.plan.deadline).toLocaleString()}: ${res.created.map(c => linkKey(c.key)).join(', ')}`;
+  bindLinks($('result')); await loadRecalls();
+});
+
+async function loadRecalls() {
+  const list = await invoke('listRecalls');
+  $('recalls').innerHTML = list.length ? list.map(r => {
+    const p = r.progress; const pct = p.total ? Math.round(p.done / p.total * 100) : 0;
+    const state = r.closedAt ? '<span class="tag">closed</span>' : p.done === p.total ? '<span class="tag done">all customers done</span>'
+      : p.overdue ? '<span class="tag late">overdue</span>' : `<span class="tag">${p.hoursLeft} h left</span>`;
+    return `<div class="recall"><div><strong>${r.mock ? 'Mock recall' : 'Recall'}: ${esc(r.sourceName)}</strong>${state}<br>
+      <span class="muted">${p.done} of ${p.total} customers done · started ${new Date(r.startedAt).toLocaleString()} · ${r.issueKeys.map(linkKey).join(', ')}</span></div>
+      <div>${r.closedAt ? '' : `<button data-close="${esc(r.id)}">Close</button>`}</div>
+      <div class="bar" aria-label="${pct}% done"><span style="width:${pct}%"></span></div></div>`;
+  }).join('') : '<p class="muted">No recalls started yet.</p>';
+  bindLinks($('recalls'));
+  $('recalls').querySelectorAll('[data-close]').forEach(b => b.onclick = () => busy(b, async () => { await invoke('closeRecall', { id: b.dataset.close }); await loadRecalls(); }));
+}
+$('refreshRecalls').onclick = () => busy($('refreshRecalls'), loadRecalls);
+
+$('addForm').onsubmit = ev => {
+  ev.preventDefault(); const f = new FormData($('addForm'));
+  busy($('addForm').querySelector('button'), async () => {
+    data = await invoke('addLink', { fromId: f.get('fromId'), toId: f.get('toId'), toKind: f.get('toKind'), toName: f.get('toName'), qty: f.get('qty'), unit: f.get('unit') });
+    const keep = current && current.source.id; render(); $('addForm').reset();
+    $('dataMsg').textContent = 'Added.'; if (keep) { $('item').value = keep; await runTrace(keep); }
+  });
 };
 
-$('start').onclick = async () => {
-  showError(); $('start').disabled = true;
-  try {
-    const projectKey = $('project').value; await invoke('setProject', { projectKey });
-    const r = await invoke('startRecall', { itemId: current.source.id, projectKey, mock: $('mock').checked });
-    $('result').innerHTML = `Recall started. ${r.created.length} tasks due ${new Date(r.plan.deadline).toLocaleString()}: ` +
-      r.created.map(c => `<a href="#" data-key="${c.key}">${c.key}</a>`).join(', ');
-    $('result').querySelectorAll('a').forEach(a => a.onclick = ev => { ev.preventDefault(); router.open(`/browse/${a.dataset.key}`); });
-  } catch (e) { showError(e); } finally { $('start').disabled = false; }
-};
+async function importFile(input, replace) {
+  const file = input.files[0]; if (!file) return;
+  const text = await file.text(); input.value = '';
+  const res = await invoke('importCsv', { text, replace });
+  data = res.data; render();
+  $('dataMsg').innerHTML = `Imported ${res.added} rows.` + (res.errors.length ? ` <span class="warn">${res.errors.length} skipped:</span><br>${res.errors.slice(0, 10).map(esc).join('<br>')}` : '');
+}
+$('csvFile').onchange = () => busy($('exportCsv'), () => importFile($('csvFile'), $('replace').checked));
+$('csvFileEmpty').onchange = () => busy($('loadSample'), async () => { await importFile($('csvFileEmpty'), true); $('dataPanel').open = true; });
+$('exportCsv').onclick = () => busy($('exportCsv'), async () => { $('csvOut').value = await invoke('exportCsv'); $('csvOut').hidden = false; $('csvOut').select(); });
+$('clearData').onclick = () => busy($('clearData'), async () => {
+  if (!clearArmed) { clearArmed = true; $('clearData').textContent = 'Click again to remove all data'; setTimeout(() => { clearArmed = false; $('clearData').textContent = 'Remove all data'; }, 5000); return; }
+  clearArmed = false; $('clearData').textContent = 'Remove all data';
+  data = await invoke('clearData'); render();
+});
 
+$('openProjects').onclick = ev => { ev.preventDefault(); router.open('/jira/projects'); };
+$('reloadProjects').onclick = ev => { ev.preventDefault(); busy($('start'), loadProjects); };
+
+function linkKey(k) { return `<a href="#" data-key="${esc(k)}">${esc(k)}</a>`; }
+function bindLinks(el) { el.querySelectorAll('a[data-key]').forEach(a => a.onclick = ev => { ev.preventDefault(); router.open(`/browse/${a.dataset.key}`); }); }
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]); }
 init();

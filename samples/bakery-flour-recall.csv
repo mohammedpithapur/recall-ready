@@ -1,0 +1,28 @@
+from_id,from_type,from_name,to_id,to_type,to_name,quantity,unit
+SUP-1,supplier,Golden Mill Flour Co.,LOT-88,lot,Flour lot 88,500,kg
+SUP-1,supplier,Golden Mill Flour Co.,LOT-91,lot,Flour lot 91,500,kg
+SUP-2,supplier,Valley Grain Ltd,LOT-92,lot,Flour lot 92,500,kg
+SUP-3,supplier,Sunrise Seeds,LOT-S7,lot,Sesame lot S7,50,kg
+LOT-88,lot,Flour lot 88,B-101,batch,Sourdough batch 101,60,kg
+LOT-91,lot,Flour lot 91,B-101,batch,Sourdough batch 101,90,kg
+LOT-88,lot,Flour lot 88,B-102,batch,Bagel batch 102,100,kg
+LOT-S7,lot,Sesame lot S7,B-102,batch,Bagel batch 102,20,kg
+LOT-91,lot,Flour lot 91,B-103,batch,Sandwich loaf batch 103,100,kg
+LOT-92,lot,Flour lot 92,B-103,batch,Sandwich loaf batch 103,100,kg
+LOT-92,lot,Flour lot 92,B-104,batch,Croissant batch 104,140,kg
+B-101,batch,Sourdough batch 101,SH-501,shipment,Delivery 501,60,kg
+SH-501,shipment,Delivery 501,C-1,customer,Corner Cafe,60,kg
+B-101,batch,Sourdough batch 101,SH-502,shipment,Delivery 502,90,kg
+SH-502,shipment,Delivery 502,C-2,customer,FreshMart Store 12,90,kg
+B-102,batch,Bagel batch 102,SH-503,shipment,Delivery 503,50,kg
+SH-503,shipment,Delivery 503,C-3,customer,City Hospital Canteen,50,kg
+B-102,batch,Bagel batch 102,SH-504,shipment,Delivery 504,70,kg
+SH-504,shipment,Delivery 504,C-4,customer,Green School Kitchen,70,kg
+B-103,batch,Sandwich loaf batch 103,SH-505,shipment,Delivery 505,120,kg
+SH-505,shipment,Delivery 505,C-2,customer,FreshMart Store 12,120,kg
+B-103,batch,Sandwich loaf batch 103,SH-506,shipment,Delivery 506,80,kg
+SH-506,shipment,Delivery 506,C-5,customer,Harbor Hotel,80,kg
+B-104,batch,Croissant batch 104,SH-507,shipment,Delivery 507,100,kg
+SH-507,shipment,Delivery 507,C-6,customer,Metro Deli,100,kg
+B-104,batch,Croissant batch 104,SH-508,shipment,Delivery 508,40,kg
+SH-508,shipment,Delivery 508,C-5,customer,Harbor Hotel,40,kg

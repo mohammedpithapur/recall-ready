@@ -2,12 +2,25 @@
 import { buildGraph, traceForward } from '../src/core/trace.js';
 import { recallPlan } from '../src/core/plan.js';
 import { bakerySample } from '../src/core/sample.js';
-let data = { nodes: [], edges: [] }; let n = 0;
+import { addLink, importCsv, toCsv } from '../src/core/data.js';
+import { findOpenRecall, progress } from '../src/core/recalls.js';
+let data = { nodes: [], edges: [] }; let n = 0; let recalls = []; const status = {};
 const h = {
-  getData: () => data, loadSample: () => (data = bakerySample()),
+  getData: () => data, loadSample: () => (data = bakerySample()), clearData: () => (data = { nodes: [], edges: [] }),
+  addLink: p => (data = addLink(data, p)), importCsv: p => { const r = importCsv(p.replace ? { nodes: [], edges: [] } : data, p.text); data = r.data; return r; },
+  exportCsv: () => toCsv(data),
   trace: p => traceForward(buildGraph(data), String(p.itemId).trim().toUpperCase()),
-  listProjects: () => [{ key: 'QA', name: 'Quality' }], getProject: () => 'QA', setProject: () => true,
-  startRecall: p => { const plan = recallPlan(h.trace(p)); return { plan, created: plan.tasks.map(() => ({ key: `QA-${++n}` })) }; },
+  listProjects: () => [{ key: 'QA', name: 'Quality' }], getProject: () => null, setProject: () => true,
+  startRecall: p => {
+    const t = h.trace(p); const open = findOpenRecall(recalls, t.source.id, p.mock);
+    if (open && !p.force) return { duplicate: true, existing: open };
+    const plan = recallPlan(t); const created = plan.tasks.map(() => ({ key: `QA-${++n}` }));
+    created.forEach((c, i) => { status[c.key] = i === 0 ? 'done' : 'new'; });
+    const record = { id: 'r' + n, sourceId: t.source.id, sourceName: t.source.name, mock: !!p.mock, startedAt: plan.startedAt, deadline: plan.deadline, issueKeys: created.map(c => c.key) };
+    recalls.unshift(record); return { plan, created, record };
+  },
+  listRecalls: () => recalls.map(r => ({ ...r, progress: progress(r, status) })),
+  closeRecall: p => { recalls = recalls.map(r => r.id === p.id ? { ...r, closedAt: new Date().toISOString() } : r); return true; },
 };
 export const invoke = async (name, payload) => h[name](payload || {});
 export const router = { open: () => {} };

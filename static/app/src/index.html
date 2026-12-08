@@ -1,20 +1,56 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Recall Ready</title><link rel="stylesheet" href="app.css"></head><body>
 <header><h1>Recall Ready</h1><p class="sub">A bad lot? Find everyone it reached, then start the recall.</p></header>
-<section id="empty" hidden><p>No supply chain data yet.</p><button id="loadSample" class="primary">Load sample: flour recall at a bakery chain</button></section>
+<p id="loading">Loading…</p>
+
+<section id="empty" hidden class="card">
+  <h2>No supply chain data yet</h2>
+  <p>Try it with sample data, or import a CSV export from your ERP (one row per movement: supplier → lot → batch → delivery → customer).</p>
+  <div class="row"><button id="loadSample" class="primary">Load sample: flour recall at a bakery chain</button>
+  <label class="file">Import CSV <input type="file" id="csvFileEmpty" accept=".csv,text/csv"></label></div>
+</section>
+
 <section id="main" hidden>
-  <form id="traceForm"><label for="item">Lot, supplier or batch</label>
-    <input id="item" list="items" placeholder="e.g. LOT-88" autocomplete="off"><datalist id="items"></datalist>
+  <form id="traceForm" class="row"><label for="item">Lot, supplier or batch</label>
+    <input id="item" list="items" placeholder="e.g. LOT-88" autocomplete="off" required><datalist id="items"></datalist>
     <button class="primary" type="submit">Trace</button></form>
   <div id="summary" role="status" aria-live="polite"></div>
-  <svg id="graph" role="img" aria-label="Trace from supplier to customers"></svg>
-  <div id="recall" hidden>
-    <label for="project">Create recall tasks in</label><select id="project"></select>
-    <label class="check"><input type="checkbox" id="mock" checked> Mock recall (practice)</label>
-    <button id="start" class="danger">Start recall</button>
+  <div class="graphwrap"><svg id="graph" role="img" aria-label="Supply chain from suppliers to customers. Affected items are red after a trace."></svg></div>
+
+  <div id="recall" hidden class="card">
+    <div class="row">
+      <label for="project">Create recall tasks in</label><select id="project"></select>
+      <label class="check"><input type="checkbox" id="mock" checked> Mock recall (practice run)</label>
+      <button id="start" class="danger">Start recall</button>
+    </div>
+    <p id="noProjects" hidden class="warn">This site has no Jira project yet. <a href="#" id="openProjects">Create a project in Jira</a>, then <a href="#" id="reloadProjects">reload the list</a>.</p>
     <div id="result" role="status" aria-live="polite"></div>
   </div>
-  <table id="customers"><thead><tr><th>Customer</th><th>Exposed quantity</th><th>Deliveries</th></tr></thead><tbody></tbody></table>
+  <table id="customers" hidden><thead><tr><th>Customer</th><th>Quantity received from this source</th><th>Deliveries</th></tr></thead><tbody></tbody></table>
+
+  <section class="card"><div class="row spread"><h2>Recalls</h2><button id="refreshRecalls">Refresh</button></div>
+    <div id="recalls"><p class="muted">No recalls started yet.</p></div></section>
+
+  <details class="card" id="dataPanel"><summary><h2>Supply chain data</h2></summary>
+    <h3>Add a movement</h3>
+    <form id="addForm" class="grid">
+      <label>From id <input name="fromId" placeholder="B-101" required></label>
+      <label>To id <input name="toId" placeholder="SH-900" required></label>
+      <label>To type <select name="toKind"><option value="">(existing item)</option><option>lot</option><option>batch</option><option value="shipment">delivery</option><option>customer</option></select></label>
+      <label>To name <input name="toName" placeholder="Delivery 900"></label>
+      <label>Quantity <input name="qty" type="number" min="0" step="any" required></label>
+      <label>Unit <input name="unit" placeholder="kg"></label>
+      <button class="primary" type="submit">Add</button>
+    </form>
+    <h3>Import or export</h3>
+    <div class="row"><label class="file">Import CSV <input type="file" id="csvFile" accept=".csv,text/csv"></label>
+      <label class="check"><input type="checkbox" id="replace"> Replace existing data</label>
+      <button id="exportCsv">Show data as CSV</button>
+      <button id="clearData" class="ghost-danger">Remove all data</button></div>
+    <p class="muted">CSV columns: <code>from_id,from_type,from_name,to_id,to_type,to_name,quantity,unit</code>. Types: supplier, lot, batch, shipment, customer.</p>
+    <textarea id="csvOut" hidden readonly rows="8"></textarea>
+    <div id="dataMsg" role="status" aria-live="polite"></div>
+  </details>
 </section>
 <p id="error" role="alert"></p>
 <script src="app.js"></script></body></html>
