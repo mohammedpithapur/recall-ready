@@ -16,6 +16,7 @@ await p.click('#loadSample'); await wait(300); await shot('2-loaded');
 await p.click('#traceForm button'); await wait(300); await shot('3-traced');
 await p.click('#start'); await wait(300); await shot('4-recall');
 await p.click('#start'); await wait(300); await shot('5-duplicate-guard');
+await p.click('[data-report]'); await wait(200); await shot('5b-report');
 await p.click('#dataPanel summary'); await p.type('#addForm [name=fromId]', 'B-101'); await p.type('#addForm [name=toId]', 'SH-900');
 await p.select('#addForm [name=toKind]', 'shipment'); await p.type('#addForm [name=toName]', 'Delivery 900'); await p.type('#addForm [name=qty]', '30');
 await p.click('#addForm button'); await wait(300);

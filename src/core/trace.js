@@ -76,7 +76,7 @@ export function traceForward(graph, sourceId) {
 }
 
 // Reverse trace: from a customer complaint or a failed unit back to its
-// sources, then forward again to find "sister" items. Used by Warranty Desk.
+// sources (for example from a customer complaint to the suspect lots).
 export function traceBack(graph, id) {
   if (!graph.byId.has(id)) throw new Error(`Unknown id: ${id}`);
   const seen = new Set([id]); const stack = [id];

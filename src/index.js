@@ -18,7 +18,7 @@ const RECALLS_KEY = 'recall-ready:recalls';
 async function loadData() { return (await kvs.get(DATA_KEY)) || { nodes: [], edges: [] }; }
 const MAX_DATA_BYTES = 200 * 1024; // Forge KVS values are size-limited; stay well under it.
 async function saveData(d) {
-  if (JSON.stringify(d).length > MAX_DATA_BYTES) {
+  if (Buffer.byteLength(JSON.stringify(d), 'utf8') > MAX_DATA_BYTES) {
     throw new Error('That is more data than this version can store (about 1,500 movements). Import a smaller CSV, for example one site or one month.');
   }
   await kvs.set(DATA_KEY, d); return d;
@@ -39,7 +39,13 @@ async function trace(itemId) {
 async function jira(path, opts = {}) {
   const res = await api.asUser().requestJira(path, { headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, ...opts });
   const text = await res.text();
-  if (!res.ok) throw new Error(`Jira returned ${res.status}: ${text.slice(0, 300)}`);
+  if (!res.ok) {
+    const friendly = { 401: 'Jira asked you to sign in again. Reload the page and allow access for Recall Ready.',
+      403: 'You do not have permission for this in Jira (for example, to create issues in that project).',
+      404: 'Jira could not find that project or issue. It may have been deleted or you may not have access.' }[res.status];
+    const err = new Error(friendly || `Jira returned ${res.status}: ${text.slice(0, 300)}`);
+    err.status = res.status; err.body = text; throw err;
+  }
   return text ? JSON.parse(text) : {};
 }
 
@@ -58,17 +64,33 @@ function adf(text) {
     type: 'paragraph', content: line ? [{ type: 'text', text: line }] : [] })) };
 }
 
+// Jira returns 201 with per-issue errors on partial failure, and 400 when every issue fails.
+// Results are matched to inputs by position, skipping failed elements.
 async function bulkCreate(issueUpdates) {
-  const body = await jira(route`/rest/api/3/issue/bulk`, { method: 'POST', body: JSON.stringify({ issueUpdates }) });
-  return { issues: body.issues || [], errors: body.errors || [] };
+  let body;
+  try { body = await jira(route`/rest/api/3/issue/bulk`, { method: 'POST', body: JSON.stringify({ issueUpdates }) }); }
+  catch (e) {
+    if (e.status !== 400) throw e;
+    try { body = JSON.parse(e.body); } catch (x) { throw e; }
+  }
+  const errors = body.errors || [];
+  const failed = new Set(errors.map(er => er.failedElementNumber));
+  const okIdx = issueUpdates.map((_, i) => i).filter(i => !failed.has(i));
+  const issues = (body.issues || []).map((is, n) => ({ ...is, index: okIdx[n] }));
+  return { issues, errors };
 }
 
-async function createTasks({ plan, projectKey, mock }) {
+function localDate(iso, timeZone) {
+  try { return new Date(iso).toLocaleDateString('en-CA', { timeZone: timeZone || 'UTC' }); } // YYYY-MM-DD
+  catch (e) { return iso.slice(0, 10); }
+}
+
+async function createTasks({ plan, projectKey, mock, timeZone }) {
   const issuetype = await pickIssueType(projectKey);
   const fieldsFor = (t, { withDue, withLabels }) => ({
     project: { key: projectKey }, issuetype,
     summary: ((mock ? '[MOCK] ' : '') + t.summary).slice(0, 250),
-    ...(withDue ? { duedate: t.dueAt.slice(0, 10) } : {}),
+    ...(withDue ? { duedate: localDate(t.dueAt, timeZone) } : {}),
     ...(withLabels ? { labels: ['recall-ready', mock ? 'mock-recall' : 'recall', plan.source.id.toLowerCase().replace(/[^a-z0-9_-]/g, '-')] } : {}),
     description: adf(`Due: ${new Date(t.dueAt).toUTCString()}\n\n${t.description}`),
   });
@@ -84,7 +106,8 @@ async function createTasks({ plan, projectKey, mock }) {
       const first = res.errors[0].elementErrors || {};
       throw new Error(`Jira could not create the tasks in ${projectKey}: ${JSON.stringify(first.errors || first.errorMessages || res.errors[0])}`);
     }
-    res.issues.forEach((is, n) => created.push({ key: is.key, customerId: chunk[n].customerId }));
+    if (res.errors.length) console.warn('Some recall tasks failed', JSON.stringify(res.errors).slice(0, 500));
+    res.issues.forEach(is => created.push({ key: is.key, customerId: chunk[is.index].customerId, taskIndex: i + is.index }));
   }
   return created;
 }
@@ -92,15 +115,14 @@ async function createTasks({ plan, projectKey, mock }) {
 // Ties a recall to the ticket that triggered it: links every task and leaves a comment, so the
 // whole response is traceable from the supplier alert in Jira.
 async function linkToAlert(alertKey, plan, created, mock) {
-  for (const c of created) {
-    try {
-      await jira(route`/rest/api/3/issueLink`, { method: 'POST', body: JSON.stringify({
-        type: { name: 'Relates' }, inwardIssue: { key: alertKey }, outwardIssue: { key: c.key } }) });
-    } catch (e) { /* link type missing: the comment below still records the tasks */ }
+  for (let i = 0; i < created.length; i += 10) { // parallel batches keep large recalls inside the function time limit
+    await Promise.all(created.slice(i, i + 10).map(c => jira(route`/rest/api/3/issueLink`, { method: 'POST', body: JSON.stringify({
+      type: { name: 'Relates' }, inwardIssue: { key: alertKey }, outwardIssue: { key: c.key } }) }).catch(() => null)));
   }
-  const names = plan.tasks.map((t, i) => `- ${created[i] ? created[i].key : '?'}: ${t.summary.replace(/^Recall .*?: notify /, '')} (${Math.round(t.exposedQty * 10) / 10} ${t.unit})`).join('\n');
+  const lines = created.map(c => { const t = plan.tasks[c.taskIndex];
+    return `- ${c.key}: ${t.summary.replace(/^Recall .*?: notify /, '')} (${Math.round(t.exposedQty * 10) / 10} ${t.unit})`; }).join('\n');
   await jira(route`/rest/api/3/issue/${alertKey}/comment`, { method: 'POST', body: JSON.stringify({ body: adf(
-    `Recall Ready started a ${mock ? 'mock recall' : 'recall'} for ${plan.source.name}.\n${created.length} customers to notify by ${new Date(plan.deadline).toUTCString()}:\n${names}`) }) });
+    `Recall Ready started a ${mock ? 'mock recall' : 'recall'} for ${plan.source.name}.\n${created.length} customers to notify by ${new Date(plan.deadline).toUTCString()}:\n${lines}`) }) });
 }
 
 // Finds supply-chain ids or names mentioned in a Jira issue (summary + description text).
@@ -114,7 +136,7 @@ async function detectInIssue(issueKey) {
   return { matches, hasData: true, summary: is.fields.summary };
 }
 
-async function startRecall({ itemId, projectKey, mock, force, alertKey }) {
+async function startRecall({ itemId, projectKey, mock, force, alertKey, timeZone }) {
   if (!projectKey) throw new Error('Choose a Jira project for the recall tasks first.');
   const t = await trace(itemId);
   if (!t.customers.length) throw new Error(`${t.source.name} did not reach any customer, so there is nothing to recall.`);
@@ -124,10 +146,13 @@ async function startRecall({ itemId, projectKey, mock, force, alertKey }) {
     return { duplicate: true, existing: open };
   }
   const plan = recallPlan(t, { hoursToNotify: 24 });
-  const created = await createTasks({ plan, projectKey, mock: !!mock });
+  const created = await createTasks({ plan, projectKey, mock: !!mock, timeZone });
+  if (!created.length) throw new Error(`Jira did not create any task in ${projectKey}. Try another project.`);
   if (alertKey) { try { await linkToAlert(alertKey, plan, created, !!mock); } catch (e) { /* tasks exist; linking is best effort */ } }
   const record = { id: `${t.source.id}-${Date.now()}`, sourceId: t.source.id, sourceName: t.source.name, mock: !!mock,
-    projectKey, alertKey: alertKey || null, startedAt: plan.startedAt, deadline: plan.deadline, issueKeys: created.map(c => c.key) };
+    projectKey, alertKey: alertKey || null, startedAt: plan.startedAt, deadline: plan.deadline, issueKeys: created.map(c => c.key),
+    unit: t.source.unit || '', totalExposedQty: Math.round(t.customers.reduce((a, c) => a + c.exposedQty, 0) * 10) / 10,
+    customers: created.map(c => { const tk = plan.tasks[c.taskIndex]; return { key: c.key, name: tk.summary.replace(/^Recall .*?: notify /, ''), qty: tk.exposedQty }; }) };
   await kvs.set(RECALLS_KEY, [record, ...recalls].slice(0, 50));
   return { plan, created, record };
 }
@@ -137,13 +162,20 @@ async function recallsWithProgress() {
   const keys = [...new Set(recalls.flatMap(r => r.issueKeys))];
   const statuses = {};
   for (let i = 0; i < keys.length; i += 100) {
-    const jql = `key in (${keys.slice(i, i + 100).join(',')})`;
-    try {
-      const body = await jira(route`/rest/api/3/search/jql`, { method: 'POST', body: JSON.stringify({ jql, fields: ['status'], maxResults: 100 }) });
+    try { // bulkfetch skips deleted or hidden issues instead of failing the whole request
+      const body = await jira(route`/rest/api/3/issue/bulkfetch`, { method: 'POST', body: JSON.stringify({ issueIdsOrKeys: keys.slice(i, i + 100), fields: ['status'] }) });
       for (const is of body.issues || []) statuses[is.key] = is.fields.status.statusCategory.key;
-    } catch (e) { /* deleted issues or no permission: counted as missing */ }
+    } catch (e) { console.warn('Could not read recall task status', e.message); }
   }
   return recalls.map(r => ({ ...r, progress: progress(r, statuses) }));
+}
+
+async function creatableProjects() {
+  const body = await jira(route`/rest/api/3/project/search?action=create&maxResults=100&orderBy=name`);
+  return (body.values || [])
+    .filter(p => p.projectTypeKey !== 'service_desk')
+    .sort((a, b) => (a.projectTypeKey === 'software' ? 0 : 1) - (b.projectTypeKey === 'software' ? 0 : 1))
+    .map(p => ({ key: p.key, name: p.name }));
 }
 
 const r = new Resolver();
@@ -158,10 +190,7 @@ r.define('importCsv', async ({ payload }) => {
 });
 r.define('exportCsv', async () => toCsv(await loadData()));
 r.define('trace', async ({ payload }) => trace(payload.itemId));
-r.define('listProjects', async () => {
-  const body = await jira(route`/rest/api/3/project/search?maxResults=100&orderBy=name`);
-  return (body.values || []).map(p => ({ key: p.key, name: p.name }));
-});
+r.define('listProjects', async () => creatableProjects());
 r.define('setProject', async ({ payload }) => { await kvs.set(PROJECT_KEY, payload.projectKey); return true; });
 r.define('getProject', async () => (await kvs.get(PROJECT_KEY)) || null);
 r.define('startRecall', async ({ payload }) => {
@@ -200,11 +229,15 @@ export async function loadSampleAction() {
 
 export async function startRecallAction(payload) {
   try {
-    const projectKey = payload.projectKey || (await kvs.get(PROJECT_KEY));
-    if (!projectKey) return { error: 'Open the Recall Ready page in Jira once and choose a project for recall tasks.' };
+    let projectKey = payload.projectKey ? String(payload.projectKey).trim().toUpperCase() : await kvs.get(PROJECT_KEY);
+    if (!projectKey) {
+      const projects = await creatableProjects();
+      if (!projects.length) return { error: 'There is no Jira project you can create tasks in. Create a project first.' };
+      projectKey = projects[0].key;
+    }
     const res = await startRecall({ itemId: payload.itemId, projectKey, mock: payload.mock !== false });
     if (res.duplicate) return { alreadyStarted: true, tasks: res.existing.issueKeys, deadline: res.existing.deadline,
       message: 'This recall is already running. Close it on the Recall Ready page to start a new one.' };
-    return { deadline: res.plan.deadline, mock: res.record.mock, tasks: res.created.map(c => c.key) };
+    return { deadline: res.plan.deadline, mock: res.record.mock, project: projectKey, tasks: res.created.map(c => c.key) };
   } catch (e) { return { error: e.message }; }
 }

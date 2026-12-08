@@ -16,7 +16,7 @@ const h = {
     if (open && !p.force) return { duplicate: true, existing: open };
     const plan = recallPlan(t); const created = plan.tasks.map(() => ({ key: `QA-${++n}` }));
     created.forEach((c, i) => { status[c.key] = i === 0 ? 'done' : 'new'; });
-    const record = { id: 'r' + n, sourceId: t.source.id, sourceName: t.source.name, mock: !!p.mock, startedAt: plan.startedAt, deadline: plan.deadline, issueKeys: created.map(c => c.key) };
+    const record = { id: 'r' + n, sourceId: t.source.id, sourceName: t.source.name, mock: !!p.mock, startedAt: plan.startedAt, deadline: plan.deadline, issueKeys: created.map(c => c.key), unit: 'kg', totalExposedQty: 160, customers: created.map((c, i) => ({ key: c.key, name: plan.tasks[i].summary.replace(/^Recall .*?: notify /, ''), qty: plan.tasks[i].exposedQty })) };
     recalls.unshift(record); return { plan, created, record };
   },
   detectInIssue: () => ({ hasData: true, matches: findMentions(data, 'Supplier alert: Golden Mill reports possible metal fragments in flour lot LOT-88'), summary: 'Supplier alert' }),

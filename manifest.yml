@@ -61,7 +61,12 @@ modules:
           title: Mock recall
           type: boolean
           required: false
-          description: True for a practice recall.
+          description: True for a practice recall. Defaults to true.
+        projectKey:
+          title: Jira project key
+          type: string
+          required: false
+          description: Key of the Jira project for the recall tasks, for example KAN. If empty, the last used or first available project is used.
     - key: load-sample-data
       name: Load sample data
       function: loadSampleAction
