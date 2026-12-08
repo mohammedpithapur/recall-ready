@@ -1,0 +1,20 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Recall Ready</title><link rel="stylesheet" href="app.css"></head><body>
+<header><h1>Recall Ready</h1><p class="sub">A bad lot? Find everyone it reached, then start the recall.</p></header>
+<section id="empty" hidden><p>No supply chain data yet.</p><button id="loadSample" class="primary">Load sample: flour recall at a bakery chain</button></section>
+<section id="main" hidden>
+  <form id="traceForm"><label for="item">Lot, supplier or batch</label>
+    <input id="item" list="items" placeholder="e.g. LOT-88" autocomplete="off"><datalist id="items"></datalist>
+    <button class="primary" type="submit">Trace</button></form>
+  <div id="summary" role="status" aria-live="polite"></div>
+  <svg id="graph" role="img" aria-label="Trace from supplier to customers"></svg>
+  <div id="recall" hidden>
+    <label for="project">Create recall tasks in</label><select id="project"></select>
+    <label class="check"><input type="checkbox" id="mock" checked> Mock recall (practice)</label>
+    <button id="start" class="danger">Start recall</button>
+    <div id="result" role="status" aria-live="polite"></div>
+  </div>
+  <table id="customers"><thead><tr><th>Customer</th><th>Exposed quantity</th><th>Deliveries</th></tr></thead><tbody></tbody></table>
+</section>
+<p id="error" role="alert"></p>
+<script src="app.js"></script></body></html>

@@ -1,0 +1,85 @@
+modules:
+  jira:globalPage:
+    - key: recall-ready-page
+      resource: main
+      resolver:
+        function: resolver
+      title: Recall Ready
+  rovo:agent:
+    - key: recall-ready-agent
+      name: Recall Ready
+      description: Traces a bad lot to every customer who received it and starts the
+        recall in Jira.
+      prompt: |
+        You help food and manufacturing quality teams run recalls and mock recalls.
+        When the user names a lot, supplier or batch, call the trace-lot action first and
+        report the affected batches, deliveries and customers with quantities.
+        Only call start-recall after the user confirms. Never invent customers or quantities;
+        use only what the actions return.
+      conversationStarters:
+        - Who received flour lot 88?
+        - Start a mock recall for lot 88
+      actions:
+        - trace-lot
+        - start-recall
+  action:
+    - key: trace-lot
+      name: Trace lot
+      function: traceLotAction
+      actionVerb: GET
+      description: Finds every batch, delivery and customer that a lot, supplier or
+        batch reached, with quantities.
+      inputs:
+        itemId:
+          title: Lot, supplier or batch id
+          type: string
+          required: true
+          description: The id of the lot, supplier or batch to trace, for example LOT-88.
+    - key: start-recall
+      name: Start recall
+      function: startRecallAction
+      actionVerb: CREATE
+      description: Creates one Jira task per affected customer with a deadline and a
+        draft notice.
+      inputs:
+        itemId:
+          title: Lot, supplier or batch id
+          type: string
+          required: true
+          description: The id of the lot, supplier or batch to recall.
+        mock:
+          title: Mock recall
+          type: boolean
+          required: false
+          description: True for a practice recall.
+  rovo:mcp:
+    - key: recall-ready-mcp
+      name: Recall Ready
+      tools:
+        - trace-lot
+  function:
+    - key: resolver
+      handler: index.resolver
+    - key: traceLotAction
+      handler: index.traceLotAction
+    - key: startRecallAction
+      handler: index.startRecallAction
+resources:
+  - key: main
+    path: static/app/dist
+app:
+  runtime:
+    name: nodejs22.x
+  id: ari:cloud:ecosystem::app/d5a55aaf-0505-48e6-a5de-e531d02fd9c8
+  rovo:
+    tag: recall
+    description: Trace a bad lot to every customer it reached and start the recall in Jira.
+    keywords:
+      - recall
+      - lot
+      - supplier
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - storage:app

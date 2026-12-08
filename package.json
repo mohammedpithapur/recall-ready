@@ -1,0 +1,7 @@
+{ "name": "recall-ready", "version": "0.1.0", "private": true, "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build:ui": "node tools/build-ui.mjs"
+  },
+  "dependencies": { "@forge/api": "^8.6.0", "@forge/kvs": "^2.1.4", "@forge/resolver": "^2.0.2" },
+  "devDependencies": { "@forge/bridge": "^7.5.0", "esbuild": "^0.28.2" } }
