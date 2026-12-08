@@ -45,3 +45,12 @@ test('recall guard and progress', () => {
   const p = progress(recalls[0], { 'K-1': 'done', 'K-2': 'new' });
   assert.equal(p.done, 1); assert.equal(p.total, 2); assert.equal(p.overdue, false);
 });
+
+import { findMentions } from '../src/core/data.js';
+test('finds lots mentioned in a supplier ticket, by id or name, whole words only', () => {
+  const d = bakerySample();
+  const m = findMentions(d, 'URGENT: Golden Mill says lot-88 may contain metal fragments. Not LOT-881.');
+  assert.deepEqual(m.map(x => x.id), ['LOT-88']);
+  assert.deepEqual(findMentions(d, 'Sesame lot S7 recalled').map(x => x.id), ['LOT-S7']);
+  assert.deepEqual(findMentions(d, 'nothing here'), []);
+});

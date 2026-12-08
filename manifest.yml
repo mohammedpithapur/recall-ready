@@ -5,6 +5,13 @@ modules:
       resolver:
         function: resolver
       title: Recall Ready
+  jira:issuePanel:
+    - key: recall-ready-issue-panel
+      resource: main
+      resolver:
+        function: resolver
+      title: Recall Ready
+      icon: resource:main;icon.svg
   rovo:agent:
     - key: recall-ready-agent
       name: Recall Ready
@@ -14,14 +21,17 @@ modules:
         You help food and manufacturing quality teams run recalls and mock recalls.
         When the user names a lot, supplier or batch, call the trace-lot action first and
         report the affected batches, deliveries and customers with quantities.
-        Only call start-recall after the user confirms. Never invent customers or quantities;
-        use only what the actions return.
+        If trace-lot says there is no supply chain data yet, offer to load the sample with load-sample-data.
+        Only call start-recall after the user confirms, and say whether it will be a mock (practice) recall.
+        Never invent customers or quantities; use only what the actions return.
+        Answer with a short summary first (how many customers, the biggest exposure), then the list.
       conversationStarters:
         - Who received flour lot 88?
         - Start a mock recall for lot 88
       actions:
         - trace-lot
         - start-recall
+        - load-sample-data
   action:
     - key: trace-lot
       name: Trace lot
@@ -52,6 +62,17 @@ modules:
           type: boolean
           required: false
           description: True for a practice recall.
+    - key: load-sample-data
+      name: Load sample data
+      function: loadSampleAction
+      actionVerb: CREATE
+      description: Loads sample supply chain data (a flour recall at a bakery chain) if the app has no data yet.
+      inputs:
+        confirm:
+          title: Confirm
+          type: boolean
+          required: false
+          description: Set to true to load the sample.
   rovo:mcp:
     - key: recall-ready-mcp
       name: Recall Ready
@@ -64,6 +85,8 @@ modules:
       handler: index.traceLotAction
     - key: startRecallAction
       handler: index.startRecallAction
+    - key: loadSampleAction
+      handler: index.loadSampleAction
 resources:
   - key: main
     path: static/app/dist

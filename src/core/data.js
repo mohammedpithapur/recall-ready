@@ -86,3 +86,13 @@ export function toCsv(data) {
     return [a.id, a.kind, a.name, b.id, b.kind, b.name, e.qty, e.unit || ''].map(cell).join(',');
   })].join('\n');
 }
+
+// Finds lots, suppliers and batches mentioned in free text (for example a Jira ticket from a supplier),
+// by id (whole word) or by full name. Case-insensitive.
+export function findMentions(data, text) {
+  const T = String(text || '').toUpperCase();
+  const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return data.nodes.filter(n => ['supplier', 'lot', 'batch'].includes(n.kind))
+    .filter(n => new RegExp(`(^|[^A-Z0-9-])${esc(n.id)}([^A-Z0-9-]|$)`).test(T) || T.includes(n.name.toUpperCase()))
+    .map(n => ({ id: n.id, name: n.name, kind: n.kind }));
+}

@@ -1,27 +1,37 @@
-import { invoke, router } from '@forge/bridge';
+import { invoke, router, view } from '@forge/bridge';
 
 const KINDS = ['supplier', 'lot', 'batch', 'shipment', 'customer'];
 const LABELS = { supplier: 'Suppliers', lot: 'Lots', batch: 'Batches', shipment: 'Deliveries', customer: 'Customers' };
 const $ = id => document.getElementById(id);
 const qty = x => (Math.round(x * 10) / 10).toLocaleString();
 let data = null, current = null, pendingForce = false, clearArmed = false;
+let issueKey = null, issueProject = null; // set when shown as a panel on a Jira ticket
 
 function showError(e) { $('error').textContent = e ? (e.message || String(e)).replace(/^Error: /, '') : ''; }
 async function busy(btn, fn) { showError(); btn.disabled = true; try { await fn(); } catch (e) { showError(e); } finally { btn.disabled = false; } }
 
 async function init() {
   try {
+    try {
+      const ctx = await view.getContext();
+      if (ctx && ctx.extension && ctx.extension.type === 'jira:issuePanel' && ctx.extension.issue) {
+        issueKey = ctx.extension.issue.key; issueProject = ctx.extension.project && ctx.extension.project.key;
+        document.body.classList.add('panel');
+      }
+    } catch (e) { /* not inside Jira (local preview) */ }
     data = await invoke('getData');
     $('loading').hidden = true;
     render();
-    await Promise.all([loadProjects(), loadRecalls()]);
+    await Promise.all([loadProjects(), issueKey ? Promise.resolve() : loadRecalls()]);
+    if (issueKey && data.nodes.length) await detect();
   } catch (e) { $('loading').hidden = true; showError(e); }
 }
 
 async function loadProjects() {
   const [projects, chosen] = await Promise.all([invoke('listProjects'), invoke('getProject')]);
   $('project').innerHTML = projects.map(p => `<option value="${esc(p.key)}">${esc(p.name)} (${esc(p.key)})</option>`).join('');
-  $('project').value = projects.some(p => p.key === chosen) ? chosen : (projects[0] ? projects[0].key : '');
+  const prefer = issueProject && projects.some(p => p.key === issueProject) ? issueProject : chosen;
+  $('project').value = projects.some(p => p.key === prefer) ? prefer : (projects[0] ? projects[0].key : '');
   $('noProjects').hidden = projects.length > 0;
   $('start').disabled = !projects.length;
 }
@@ -72,12 +82,23 @@ async function runTrace(itemId) {
   drawGraph(current);
 }
 
+async function detect() {
+  const res = await invoke('detectInIssue', { issueKey });
+  const m = res.matches || [];
+  $('mentions').hidden = false;
+  $('mentions').innerHTML = m.length
+    ? `This ticket mentions ${m.map(x => `<button type="button" class="chip" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join(' ')}`
+    : '<span class="muted">No lot, supplier or batch from your data is mentioned in this ticket. Type one below.</span>';
+  $('mentions').querySelectorAll('[data-id]').forEach(b => b.onclick = () => busy(b, async () => { $('item').value = b.dataset.id; await runTrace(b.dataset.id); }));
+  if (m.length) { $('item').value = m[0].id; await runTrace(m[0].id); }
+}
+
 $('traceForm').onsubmit = ev => { ev.preventDefault(); busy(ev.submitter || $('traceForm').querySelector('button'), () => runTrace($('item').value)); };
 
-$('loadSample').onclick = () => busy($('loadSample'), async () => { data = await invoke('loadSample'); render(); $('item').value = 'LOT-88'; });
+$('loadSample').onclick = () => busy($('loadSample'), async () => { data = await invoke('loadSample'); render(); $('item').value = 'LOT-88'; if (issueKey) await detect(); });
 
 $('start').onclick = () => busy($('start'), async () => {
-  const res = await invoke('startRecall', { itemId: current.source.id, projectKey: $('project').value, mock: $('mock').checked, force: pendingForce });
+  const res = await invoke('startRecall', { itemId: current.source.id, projectKey: $('project').value, mock: $('mock').checked, force: pendingForce, alertKey: issueKey });
   if (res.duplicate) {
     pendingForce = true; $('start').textContent = 'Start again anyway';
     $('result').innerHTML = `<span class="warn">A ${res.existing.mock ? 'mock ' : ''}recall for ${esc(res.existing.sourceName)} is already running (${res.existing.issueKeys.map(linkKey).join(', ')}). Close it under Recalls, or click again to start another.</span>`;
@@ -85,7 +106,8 @@ $('start').onclick = () => busy($('start'), async () => {
   }
   pendingForce = false; $('start').textContent = 'Start recall';
   $('result').innerHTML = `${res.record.mock ? 'Mock recall' : 'Recall'} started: ${res.created.length} tasks due ${new Date(res.plan.deadline).toLocaleString()}: ${res.created.map(c => linkKey(c.key)).join(', ')}`;
-  bindLinks($('result')); await loadRecalls();
+  if (issueKey) $('result').innerHTML += `<br><span class="muted">Tasks are linked to ${esc(issueKey)} and a summary comment was added.</span>`;
+  bindLinks($('result')); if (!issueKey) await loadRecalls();
 });
 
 async function loadRecalls() {

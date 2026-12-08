@@ -11,6 +11,7 @@
 </section>
 
 <section id="main" hidden>
+  <p id="mentions" hidden></p>
   <form id="traceForm" class="row"><label for="item">Lot, supplier or batch</label>
     <input id="item" list="items" placeholder="e.g. LOT-88" autocomplete="off" required><datalist id="items"></datalist>
     <button class="primary" type="submit">Trace</button></form>
@@ -28,10 +29,10 @@
   </div>
   <table id="customers" hidden><thead><tr><th>Customer</th><th>Quantity received from this source</th><th>Deliveries</th></tr></thead><tbody></tbody></table>
 
-  <section class="card"><div class="row spread"><h2>Recalls</h2><button id="refreshRecalls">Refresh</button></div>
+  <section class="card page-only"><div class="row spread"><h2>Recalls</h2><button id="refreshRecalls">Refresh</button></div>
     <div id="recalls"><p class="muted">No recalls started yet.</p></div></section>
 
-  <details class="card" id="dataPanel"><summary><h2>Supply chain data</h2></summary>
+  <details class="card page-only" id="dataPanel"><summary><h2>Supply chain data</h2></summary>
     <h3>Add a movement</h3>
     <form id="addForm" class="grid">
       <label>From id <input name="fromId" placeholder="B-101" required></label>
